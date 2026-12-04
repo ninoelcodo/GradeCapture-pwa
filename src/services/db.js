@@ -55,7 +55,9 @@ export async function getCapture(id) {
 
 export async function getAllCaptures() {
   const db = await getDB();
-  return db.getAllFromIndex(STORES.CAPTURES, 'timestamp', IDBKeyRange.lowerBound(0), undefined, undefined, 'desc');
+  // Get all captures and sort by timestamp descending (newest first)
+  const all = await db.getAll(STORES.CAPTURES);
+  return all.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 }
 
 export async function updateCapture(capture) {
