@@ -41,6 +41,14 @@ function copyPWAAssets() {
   };
 }
 
+// HTTPS config for local preview
+const httpsConfig = fs.existsSync('localhost+2.pem') && fs.existsSync('localhost+2-key.pem')
+  ? {
+      key: fs.readFileSync('localhost+2-key.pem'),
+      cert: fs.readFileSync('localhost+2.pem'),
+    }
+  : false;
+
 export default defineConfig({
   root: '.',
   base: './',
@@ -66,7 +74,12 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
-    https: false
+    https: httpsConfig
+  },
+  preview: {
+    port: 4173,
+    host: true,
+    https: httpsConfig
   },
   plugins: [
     copyPWAAssets()
