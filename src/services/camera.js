@@ -32,15 +32,31 @@ export async function initCamera(videoElement, constraints = getVideoConstraints
 
     return stream;
   } catch (error) {
-    // Fallback: try without advanced constraints
-    if (error.name === 'OverconstrainedError') {
-      console.warn('[Camera] Constraints not satisfied, trying fallback');
+    console.warn('[Camera] Primary constraints failed:', error.name, error.message);
+    
+    // Fallback 1: Try without facingMode (some devices don't support it)
+    if (error.name === 'OverconstrainedError' || error.name === 'NotAllowedError' || error.name === 'NotFoundError') {
+      console.warn('[Camera] Trying fallback without facingMode...');
       const fallbackConstraints = {
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       };
-      return initCamera(videoElement, fallbackConstraints);
+      try {
+        return await initCamera(videoElement, fallbackConstraints);
+      } catch (fallbackError) {
+        console.error('[Camera] Fallback also failed:', fallbackError);
+      }
     }
+    
+    // Fallback 2: Try minimal constraints
+    try {
+      console.warn('[Camera] Trying minimal constraints...');
+      const minimalConstraints = { video: true, audio: false };
+      return await initCamera(videoElement, minimalConstraints);
+    } catch (minimalError) {
+      console.error('[Camera] Minimal constraints failed:', minimalError);
+    }
+    
     throw error;
   }
 }
