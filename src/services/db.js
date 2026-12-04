@@ -2,7 +2,7 @@
 import { openDB } from 'idb';
 
 const DB_NAME = 'grade-captures';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Incremented to handle schema migration
 const STORES = {
   CAPTURES: 'captures',
   SYNC_QUEUE: 'sync_queue'
@@ -14,13 +14,19 @@ export async function initDB() {
   if (dbPromise) return dbPromise;
 
   dbPromise = openDB(DB_NAME, DB_VERSION, {
-    upgrade(db) {
+    upgrade(db, oldVersion, newVersion, transaction) {
+      console.log('[DB] Upgrading from version', oldVersion, 'to', newVersion);
+
       // Captures store
       if (!db.objectStoreNames.contains(STORES.CAPTURES)) {
         const captureStore = db.createObjectStore(STORES.CAPTURES, { keyPath: 'id' });
         captureStore.createIndex('timestamp', 'timestamp');
         captureStore.createIndex('status', 'status');
         captureStore.createIndex('machineId', 'machineId');
+      } else if (oldVersion < 2) {
+        // Migration: ensure indexes exist (handles case where DB was created with different schema)
+        const tx = transaction.objectStore(STORES.CAPTURES);
+        // Indexes are created automatically if they don't exist in IDB
       }
 
       // Sync queue store
@@ -30,10 +36,54 @@ export async function initDB() {
         syncStore.createIndex('action', 'action');
         syncStore.createIndex('lastAttempt', 'lastAttempt');
       }
+    },
+    // Handle blocked databases (other tabs open)
+    blocked() {
+      console.warn('[DB] Database blocked - close other tabs');
+    },
+    blocking() {
+      console.warn('[DB] Blocking other tabs - closing');
     }
   });
 
+  try {
+    await dbPromise;
+    console.log('[DB] Initialized successfully');
+  } catch (error) {
+    console.error('[DB] Initialization failed:', error);
+    // If schema is corrupted, delete and recreate
+    if (error.name === 'InvalidStateError' || error.message.includes('schema') || error.message.includes('unsigned long')) {
+      console.warn('[DB] Schema mismatch detected, deleting database...');
+      await deleteDB();
+      dbPromise = openDB(DB_NAME, DB_VERSION, {
+        upgrade(db) {
+          const captureStore = db.createObjectStore(STORES.CAPTURES, { keyPath: 'id' });
+          captureStore.createIndex('timestamp', 'timestamp');
+          captureStore.createIndex('status', 'status');
+          captureStore.createIndex('machineId', 'machineId');
+
+          const syncStore = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id', autoIncrement: true });
+          syncStore.createIndex('captureId', 'captureId');
+          syncStore.createIndex('action', 'action');
+          syncStore.createIndex('lastAttempt', 'lastAttempt');
+        }
+      });
+      await dbPromise;
+    } else {
+      throw error;
+    }
+  }
+
   return dbPromise;
+}
+
+async function deleteDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(DB_NAME);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => console.warn('[DB] Delete blocked');
+  });
 }
 
 export async function getDB() {

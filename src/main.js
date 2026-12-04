@@ -44,18 +44,32 @@ const modalRescan = document.getElementById('modalRescan');
 async function init() {
   console.log('[GradeCapture] Initializing...');
 
-  // Initialize IndexedDB
-  await initDB();
+  // Initialize IndexedDB (non-blocking - don't let DB errors stop the app)
+  try {
+    await initDB();
+    console.log('[GradeCapture] IndexedDB ready');
+  } catch (dbError) {
+    console.error('[GradeCapture] IndexedDB failed, continuing without local storage:', dbError);
+    showToast('تحذير: التخزين المحلي غير متاح', 'warning');
+  }
 
   // Register Service Worker
-  await registerSW();
+  try {
+    await registerSW();
+  } catch (swError) {
+    console.warn('[GradeCapture] Service Worker registration failed:', swError);
+  }
 
   // Get/set machine ID
   const machineId = getMachineId();
   console.log('[GradeCapture] Machine ID:', machineId);
 
-  // Load captures
-  await loadCaptures();
+  // Load captures (non-blocking)
+  try {
+    await loadCaptures();
+  } catch (loadError) {
+    console.warn('[GradeCapture] Could not load captures:', loadError);
+  }
 
   // Setup event listeners
   setupEventListeners();
@@ -66,7 +80,7 @@ async function init() {
   // Setup PWA install prompt
   setupInstallPrompt();
 
-  // Start camera on capture screen
+  // Start camera on capture screen - ALWAYS try to start camera
   if (screens.capture.classList.contains('active')) {
     await startCamera();
   }
@@ -146,7 +160,18 @@ async function startCamera() {
     showToast('الكاميرا جاهزة - وجه عمود العلامات للإطار', 'info');
   } catch (error) {
     console.error('[Camera] Failed to start:', error);
-    showToast('تعذر فتح الكاميرا: ' + error.message, 'error');
+    
+    // Provide specific guidance based on error
+    let message = error.message || 'تعذر فتح الكاميرا';
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+      message += '\n\nالحل: اذهب إلى إعدادات المتصفح → الأذونات → الكاميرا → اسمح لهذا الموقع';
+    } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+      message += '\n\nالحل: تأكد من وجود كاميرا تعمل وتوصيلها بالجهاز';
+    } else if (error.name === 'NotReadableError') {
+      message += '\n\nالحل: أغلق التطبيقات الأخرى التي تستخدم الكاميرا (Zoom, Teams, إلخ)';
+    }
+    
+    showToast(message, 'error', 10000); // Show longer for error messages
     captureBtn.disabled = true;
   }
 }

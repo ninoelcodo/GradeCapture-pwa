@@ -3,7 +3,7 @@
 export function getVideoConstraints() {
   return {
     video: {
-      facingMode: 'environment', // Back camera
+      facingMode: { ideal: 'environment' }, // Back camera preferred, not required
       width: { ideal: 1920, max: 3840 },
       height: { ideal: 1080, max: 2160 },
       frameRate: { ideal: 30, max: 60 },
@@ -16,8 +16,27 @@ export function getVideoConstraints() {
 }
 
 export async function initCamera(videoElement, constraints = getVideoConstraints()) {
+  // Check for mediaDevices support
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Camera API not supported in this browser');
+  }
+
+  // Check permissions first
   try {
+    const permission = await navigator.permissions.query({ name: 'camera' });
+    console.log('[Camera] Permission state:', permission.state);
+    if (permission.state === 'denied') {
+      throw new Error('Camera permission denied. Please enable camera access in browser settings.');
+    }
+  } catch (permError) {
+    console.warn('[Camera] Could not check permission:', permError);
+  }
+
+  try {
+    console.log('[Camera] Requesting camera access with constraints:', JSON.stringify(constraints));
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    console.log('[Camera] Stream obtained, tracks:', stream.getTracks().map(t => t.kind + ':' + t.label));
+    
     videoElement.srcObject = stream;
 
     // Wait for video to be ready
@@ -25,14 +44,29 @@ export async function initCamera(videoElement, constraints = getVideoConstraints
       videoElement.onloadedmetadata = () => {
         videoElement.play().then(resolve).catch(reject);
       };
-      videoElement.onerror = reject;
-      // Timeout after 10 seconds
-      setTimeout(() => reject(new Error('Camera initialization timeout')), 10000);
+      videoElement.onerror = (e) => reject(new Error('Video element error: ' + e.message));
+      // Timeout after 15 seconds
+      setTimeout(() => reject(new Error('Camera initialization timeout')), 15000);
     });
 
+    console.log('[Camera] Video playing, dimensions:', videoElement.videoWidth, 'x', videoElement.videoHeight);
     return stream;
   } catch (error) {
-    console.warn('[Camera] Primary constraints failed:', error.name, error.message);
+    console.error('[Camera] Failed:', error.name, error.message);
+    
+    // Provide user-friendly error messages
+    let userMessage = error.message;
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+      userMessage = 'تم رفض إذن الكاميرا. يرجى السماح بالوصول للكاميرا في إعدادات المتصفح.';
+    } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+      userMessage = 'لم يتم العثور على كاميرا. تأكد من وجود كاميرا وتوصيلها.';
+    } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+      userMessage = 'الكاميرا مستخدمة من تطبيق آخر. أغلق التطبيقات الأخرى وجرب مرة أخرى.';
+    } else if (error.name === 'OverconstrainedError') {
+      userMessage = 'إعدادات الكاميرا غير مدعومة. جاري المحاولة بإعدادات أبسط...';
+    } else if (error.name === 'AbortError') {
+      userMessage = 'تم إلغاء الوصول للكاميرا.';
+    }
     
     // Fallback 1: Try without facingMode (some devices don't support it)
     if (error.name === 'OverconstrainedError' || error.name === 'NotAllowedError' || error.name === 'NotFoundError') {
@@ -57,7 +91,11 @@ export async function initCamera(videoElement, constraints = getVideoConstraints
       console.error('[Camera] Minimal constraints failed:', minimalError);
     }
     
-    throw error;
+    // Throw with user-friendly message
+    const friendlyError = new Error(userMessage);
+    friendlyError.name = error.name;
+    friendlyError.originalError = error;
+    throw friendlyError;
   }
 }
 
