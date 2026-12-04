@@ -1,0 +1,133 @@
+// IndexedDB Service for GradeCapture PWA
+import { openDB } from 'idb';
+
+const DB_NAME = 'grade-captures';
+const DB_VERSION = 1;
+const STORES = {
+  CAPTURES: 'captures',
+  SYNC_QUEUE: 'sync_queue'
+};
+
+let dbPromise = null;
+
+export async function initDB() {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = openDB(DB_NAME, DB_VERSION, {
+    upgrade(db) {
+      // Captures store
+      if (!db.objectStoreNames.contains(STORES.CAPTURES)) {
+        const captureStore = db.createObjectStore(STORES.CAPTURES, { keyPath: 'id' });
+        captureStore.createIndex('timestamp', 'timestamp');
+        captureStore.createIndex('status', 'status');
+        captureStore.createIndex('machineId', 'machineId');
+      }
+
+      // Sync queue store
+      if (!db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
+        const syncStore = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id', autoIncrement: true });
+        syncStore.createIndex('captureId', 'captureId');
+        syncStore.createIndex('action', 'action');
+        syncStore.createIndex('lastAttempt', 'lastAttempt');
+      }
+    }
+  });
+
+  return dbPromise;
+}
+
+export async function getDB() {
+  if (!dbPromise) await initDB();
+  return dbPromise;
+}
+
+// Capture operations
+export async function saveCapture(capture) {
+  const db = await getDB();
+  await db.put(STORES.CAPTURES, capture);
+  return capture;
+}
+
+export async function getCapture(id) {
+  const db = await getDB();
+  return db.get(STORES.CAPTURES, id);
+}
+
+export async function getAllCaptures() {
+  const db = await getDB();
+  return db.getAllFromIndex(STORES.CAPTURES, 'timestamp', IDBKeyRange.lowerBound(0), undefined, undefined, 'desc');
+}
+
+export async function updateCapture(capture) {
+  const db = await getDB();
+  await db.put(STORES.CAPTURES, capture);
+  return capture;
+}
+
+export async function deleteCapture(id) {
+  const db = await getDB();
+  await db.delete(STORES.CAPTURES, id);
+
+  // Also remove from sync queue
+  const queue = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'captureId', id);
+  for (const item of queue) {
+    await db.delete(STORES.SYNC_QUEUE, item.id);
+  }
+}
+
+export async function getCapturesByStatus(status) {
+  const db = await getDB();
+  return db.getAllFromIndex(STORES.CAPTURES, 'status', status);
+}
+
+export async function getPendingCount() {
+  const db = await getDB();
+  const all = await db.getAll(STORES.CAPTURES);
+  return all.filter(c => c.status !== 'synced').length;
+}
+
+// Sync queue operations
+export async function addToSyncQueue(captureId, action = 'upload') {
+  const db = await getDB();
+  const id = await db.add(STORES.SYNC_QUEUE, {
+    captureId,
+    action,
+    retries: 0,
+    lastAttempt: 0,
+    createdAt: Date.now()
+  });
+  return id;
+}
+
+export async function getSyncQueue() {
+  const db = await getDB();
+  return db.getAll(STORES.SYNC_QUEUE);
+}
+
+export async function updateSyncQueueItem(item) {
+  const db = await getDB();
+  await db.put(STORES.SYNC_QUEUE, item);
+}
+
+export async function removeFromSyncQueue(id) {
+  const db = await getDB();
+  await db.delete(STORES.SYNC_QUEUE, id);
+}
+
+export async function clearSyncQueue() {
+  const db = await getDB();
+  await db.clear(STORES.SYNC_QUEUE);
+}
+
+// Blob storage helpers
+export async function storeBlob(blob, key) {
+  const db = await getDB();
+  // For large blobs, we store them directly in the capture record
+  // IndexedDB handles blobs natively
+  return key;
+}
+
+export async function getBlob(key) {
+  // Blob is stored inline in capture record
+  return null;
+}
